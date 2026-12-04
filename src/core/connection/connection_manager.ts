@@ -61,6 +61,7 @@ export default class ConnectionManager extends EventsDispatcher {
   errorCallbacks: ErrorCallbacks;
   handshakeCallbacks: HandshakeCallbacks;
   connectionCallbacks: ConnectionCallbacks;
+  private networkCallbacksBound: boolean = false;
 
   constructor(key: string, options: ConnectionManagerOptions) {
     super();
@@ -77,21 +78,6 @@ export default class ConnectionManager extends EventsDispatcher {
       this.errorCallbacks,
     );
     this.handshakeCallbacks = this.buildHandshakeCallbacks(this.errorCallbacks);
-
-    var Network = Runtime.getNetwork();
-
-    Network.bind('online', () => {
-      this.timeline.info({ netinfo: 'online' });
-      if (this.state === 'connecting' || this.state === 'unavailable') {
-        this.retryIn(0);
-      }
-    });
-    Network.bind('offline', () => {
-      this.timeline.info({ netinfo: 'offline' });
-      if (this.connection) {
-        this.sendActivityCheck();
-      }
-    });
 
     this.updateStrategy();
   }
@@ -118,7 +104,12 @@ export default class ConnectionManager extends EventsDispatcher {
       this.updateState('failed');
       return;
     }
+    this.bindNetworkCallbacks();
     this.updateState('connecting');
+    // A state_change callback may have called disconnect() or connect().
+    if (this.state !== 'connecting' || this.runner) {
+      return;
+    }
     this.startConnecting();
     this.setUnavailableTimer();
   }
@@ -153,6 +144,7 @@ export default class ConnectionManager extends EventsDispatcher {
   /** Closes the connection. */
   disconnect() {
     this.disconnectInternally();
+    this.unbindNetworkCallbacks();
     this.updateState('disconnected');
   }
 
@@ -196,6 +188,40 @@ export default class ConnectionManager extends EventsDispatcher {
       connection.close();
     }
   }
+
+  // The network emitter is shared by every client, so its callbacks are bound
+  // only while this manager wants a connection. Callbacks that stayed bound
+  // after disconnect() would keep the whole client reachable.
+  private bindNetworkCallbacks() {
+    if (this.networkCallbacksBound) {
+      return;
+    }
+    var Network = Runtime.getNetwork();
+    Network.bind('online', this.onNetworkOnline);
+    Network.bind('offline', this.onNetworkOffline);
+    this.networkCallbacksBound = true;
+  }
+
+  private unbindNetworkCallbacks() {
+    var Network = Runtime.getNetwork();
+    Network.unbind('online', this.onNetworkOnline);
+    Network.unbind('offline', this.onNetworkOffline);
+    this.networkCallbacksBound = false;
+  }
+
+  private onNetworkOnline = () => {
+    this.timeline.info({ netinfo: 'online' });
+    if (this.state === 'connecting' || this.state === 'unavailable') {
+      this.retryIn(0);
+    }
+  };
+
+  private onNetworkOffline = () => {
+    this.timeline.info({ netinfo: 'offline' });
+    if (this.connection) {
+      this.sendActivityCheck();
+    }
+  };
 
   private updateStrategy() {
     this.strategy = this.options.getStrategy({

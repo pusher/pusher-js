@@ -615,6 +615,96 @@ describe("ConnectionManager", function() {
     });
   });
 
+  describe("network callbacks", function() {
+    function networkCallbackCounts() {
+      return {
+        online: (Network.callbacks.get("online") || []).length,
+        offline: (Network.callbacks.get("offline") || []).length
+      };
+    }
+
+    function plus(counts, n) {
+      return { online: counts.online + n, offline: counts.offline + n };
+    }
+
+    it("should be bound only after connect", function() {
+      var before = networkCallbackCounts();
+      var otherManager = new ConnectionManager("foo", managerOptions);
+      expect(networkCallbackCounts()).toEqual(before);
+
+      otherManager.connect();
+      expect(networkCallbackCounts()).toEqual(plus(before, 1));
+      otherManager.disconnect();
+    });
+
+    it("should be removed by disconnect", function() {
+      var before = networkCallbackCounts();
+      var otherManager = new ConnectionManager("foo", managerOptions);
+      otherManager.connect();
+      otherManager.disconnect();
+      expect(networkCallbackCounts()).toEqual(before);
+    });
+
+    it("should stay bound for other managers after one disconnects", function() {
+      var otherStrategy = Mocks.getStrategy(true);
+      var otherManager = new ConnectionManager("foo", {
+        getStrategy: jasmine.createSpy("getStrategy").and.returnValue(otherStrategy),
+        timeline: timeline,
+        activityTimeout: 3456,
+        pongTimeout: 2345,
+        unavailableTimeout: 1234,
+        useTLS: false,
+      });
+      manager.connect();
+      otherManager.connect();
+      otherManager.disconnect();
+
+      Network.emit("online");
+      jasmine.clock().tick(1);
+      expect(strategy.connect.calls.count()).toEqual(2);
+      expect(otherStrategy.connect.calls.count()).toEqual(1);
+      manager.disconnect();
+    });
+
+    it("should be bound once across reconnection attempts", function() {
+      var before = networkCallbackCounts();
+      manager.connect();
+      strategy._callback(true);
+      Network.emit("online");
+      jasmine.clock().tick(1);
+      expect(strategy.connect.calls.count()).toEqual(3);
+      expect(networkCallbackCounts()).toEqual(plus(before, 1));
+      manager.disconnect();
+    });
+
+    it("should be bound again when connect is called after disconnect", function() {
+      manager.connect();
+      manager.disconnect();
+      manager.connect();
+      expect(strategy.connect.calls.count()).toEqual(2);
+
+      Network.emit("online");
+      jasmine.clock().tick(1);
+      expect(strategy.connect.calls.count()).toEqual(3);
+      manager.disconnect();
+    });
+
+    it("should not be left bound when a state_change callback disconnects", function() {
+      var before = networkCallbackCounts();
+      manager.bind("connecting", function() {
+        manager.disconnect();
+      });
+
+      manager.connect();
+      expect(manager.state).toEqual("disconnected");
+      expect(strategy.connect).not.toHaveBeenCalled();
+      expect(networkCallbackCounts()).toEqual(before);
+
+      jasmine.clock().tick(10000);
+      expect(manager.state).toEqual("disconnected");
+    });
+  });
+
   describe("on strategy error", function() {
     it("should connect again using the same strategy", function() {
       manager.connect();

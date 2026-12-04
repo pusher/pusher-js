@@ -396,6 +396,8 @@ You may disconnect again by invoking the `disconnect` method:
 pusher.disconnect();
 ```
 
+A disconnected client is removed from `Pusher.instances`, so once you drop your own references to it, it can be garbage collected. Call `connect()` to use it again.
+
 ### Connection States
 The connection can be in any one of these states.
 
