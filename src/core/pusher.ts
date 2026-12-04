@@ -32,8 +32,10 @@ export default class Pusher {
 
   static ready() {
     Pusher.isReady = true;
-    for (var i = 0, l = Pusher.instances.length; i < l; i++) {
-      Pusher.instances[i].connect();
+    // disconnect() replaces Pusher.instances, so keep the list we started with.
+    var instances = Pusher.instances;
+    for (var i = 0, l = instances.length; i < l; i++) {
+      instances[i].connect();
     }
   }
 
@@ -119,11 +121,18 @@ export default class Pusher {
         this.global_emitter.emit(event.event, event.data);
       }
     });
+    // Pusher.instances is only needed to connect clients when Pusher.ready()
+    // runs. A disconnected client leaves it, so that it can be garbage
+    // collected once the app drops its own references.
     this.connection.bind('connecting', () => {
       this.channels.disconnect();
+      if (Pusher.instances.indexOf(this) === -1) {
+        Pusher.instances.push(this);
+      }
     });
     this.connection.bind('disconnected', () => {
       this.channels.disconnect();
+      Pusher.instances = Pusher.instances.filter((p) => p !== this);
     });
     this.connection.bind('error', (err) => {
       Logger.warn(err);

@@ -523,6 +523,56 @@ describe("Pusher", function() {
     });
   });
 
+  describe("Pusher.instances", function() {
+    function createPusher(key) {
+      var pusher = new Pusher(key, {cluster: "mt1"});
+      // The mocked connection manager doesn't change state on its own.
+      pusher.connection.connect.and.callFake(function() {
+        pusher.connection.emit("connecting");
+      });
+      pusher.connection.disconnect.and.callFake(function() {
+        pusher.connection.emit("disconnected");
+      });
+      return pusher;
+    }
+
+    it("should not include a client after it is disconnected", function() {
+      var pusher1 = createPusher("foo");
+      var pusher2 = createPusher("bar");
+
+      pusher1.disconnect();
+      expect(Pusher.instances).toEqual([pusher2]);
+    });
+
+    it("should let a loop over Pusher.instances disconnect every client", function() {
+      createPusher("foo");
+      createPusher("bar");
+
+      Pusher.instances.forEach(function(pusher) {
+        pusher.disconnect();
+      });
+      expect(Pusher.instances).toEqual([]);
+    });
+
+    it("should include the client again, once, when it connects again", function() {
+      var pusher = createPusher("foo");
+
+      pusher.disconnect();
+      pusher.connect();
+      pusher.connect();
+      expect(Pusher.instances).toEqual([pusher]);
+    });
+
+    it("should not let Pusher.ready connect a disconnected client", function() {
+      var pusher = createPusher("foo");
+      pusher.disconnect();
+      spyOn(pusher, "connect");
+
+      Pusher.ready();
+      expect(pusher.connect).not.toHaveBeenCalled();
+    });
+  });
+
   describe("after disconnecting", function() {
     it("should disconnect channels", function() {
       var pusher = new Pusher("foo", {cluster: "mt1"});
